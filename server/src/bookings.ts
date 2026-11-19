@@ -4,7 +4,7 @@ import type { AuditLog } from './audit.js';
 import type { SessionUser } from './authz.js';
 import { GraphError, type GraphClient } from './graph.js';
 import { overlaps, type RoomService } from './rooms.js';
-import { normalizeAttendees, sanitizeSubject, validateSlot, type BookingRules } from './rules.js';
+import { normalizeAttendees, sanitizeSubject, validateSlot, validateVehicleSlot, type BookingRules } from './rules.js';
 import type { BookingRecord, BookingStore } from './store.js';
 import { formatLongDate, nowLocal } from './time.js';
 
@@ -19,8 +19,11 @@ export class BookingError extends Error {
 
 export type BookingStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled';
 
+export type ResourceKind = 'room' | 'vehicle';
+
 export interface BookingView {
   id: string;
+  kind: ResourceKind;
   roomEmail: string;
   roomName: string;
   start: string;
@@ -32,6 +35,7 @@ export interface BookingView {
 }
 
 const bookingInput = z.object({
+  kind: z.enum(['room', 'vehicle']).default('room'),
   roomEmail: z.string().max(320),
   start: z.string().max(16),
   end: z.string().max(16),
@@ -93,6 +97,39 @@ export function meetingSubject(subject: string, partnerDisplayName: string, pref
   return `${prefix?.trim() || `[Réservation de salle – ${partnerDisplayName}]`} ${subject}`;
 }
 
+export interface VehicleDetails {
+  vehicleName: string;
+  /** « mercredi 25 novembre 2026, 08:00 » */
+  departure: string;
+  return: string;
+  /** Motif ou destination ; vide si non renseigné. */
+  reason: string;
+}
+
+/** Corps de la réservation d'un véhicule, reçue par le seul réservant : pas de réunion Teams. */
+export function vehicleBookingBody(v: VehicleDetails): string {
+  return (
+    `<p>Bonjour,</p>` +
+    `<p>Votre réservation de véhicule est enregistrée.</p>` +
+    `<p><b>Véhicule :</b> ${escapeHtml(v.vehicleName)}<br>` +
+    `<b>Départ :</b> ${escapeHtml(v.departure)}<br>` +
+    `<b>Retour :</b> ${escapeHtml(v.return)}` +
+    (v.reason ? `<br><b>Motif :</b> ${escapeHtml(v.reason)}` : '') +
+    `</p>` +
+    `<p>Bonne journée et à bientôt !</p>`
+  );
+}
+
+/** Objet de la réservation d'un véhicule : « Véhicule <nom> – <motif> », avec le même préfixe que les réunions. */
+export function vehicleSubject(vehicleName: string, reason: string, partnerDisplayName: string, prefix?: string): string {
+  return meetingSubject(`Véhicule ${vehicleName}${reason ? ` – ${reason}` : ''}`, partnerDisplayName, prefix);
+}
+
+/** « mercredi 25 novembre 2026, 08:00 » à partir de 'YYYY-MM-DDTHH:mm'. */
+function formatDateTime(value: string): string {
+  return `${formatLongDate(value.slice(0, 10))}, ${value.slice(11)}`;
+}
+
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface BookingServiceDeps {
@@ -140,6 +177,7 @@ export class BookingService {
     const parsed = bookingInput.safeParse(body);
     if (!parsed.success) throw new BookingError(400, 'Requête invalide.');
     const input = parsed.data;
+    if (input.kind === 'vehicle') return this.createVehicle(user, input, ip);
 
     const now = nowLocal(rules.timeZone);
     const slotError = validateSlot(input.start, input.end, rules, now);
@@ -176,6 +214,107 @@ export class BookingService {
     } finally {
       if (!reserved) rooms.releaseHold(room.email, input.start, input.end);
     }
+  }
+
+  /**
+   * Réservation d'un véhicule : plusieurs jours possibles, sans participants ni réunion Teams. Le
+   * réservant est le seul invité ; le véhicule, en ressource, accepte ou refuse selon ses règles.
+   */
+  private async createVehicle(user: SessionUser, input: z.infer<typeof bookingInput>, ip: string): Promise<BookingView> {
+    const { rules, rooms, store, graph, audit } = this.deps;
+    const now = nowLocal(rules.timeZone);
+    const slotError = validateVehicleSlot(input.start, input.end, rules, now);
+    if (slotError) throw new BookingError(400, slotError);
+    if (input.attendees.some((a) => a.trim())) throw new BookingError(400, 'Une réservation de véhicule ne comporte pas de participants.');
+
+    // Motif facultatif ; s'il est saisi, mêmes règles que l'objet d'une réunion.
+    let reason = '';
+    if (input.subject.trim()) {
+      const sanitized = sanitizeSubject(input.subject);
+      if (!sanitized.ok) throw new BookingError(400, sanitized.error.replace(/l'objet/i, 'le motif').replace(/^le motif/, 'Le motif'));
+      reason = sanitized.value;
+    }
+
+    const vehicle = rooms.getVehicle(input.roomEmail);
+    if (!vehicle) throw new BookingError(400, 'Véhicule inconnu.');
+
+    const upcoming = await store.listUpcoming(user.oid, now);
+    if (upcoming.length >= this.deps.maxActivePerUser) {
+      throw new BookingError(409, `Vous avez atteint le maximum de ${this.deps.maxActivePerUser} réservations à venir.`);
+    }
+
+    const busy = (await rooms.getBusySlots([vehicle.email], input.start, input.end)).get(vehicle.email);
+    if (busy === null || busy === undefined) throw new BookingError(503, "La disponibilité de ce véhicule n'a pas pu être vérifiée.");
+    if (overlaps(busy, input.start, input.end)) throw new BookingError(409, "Ce véhicule n'est pas disponible sur toute cette période.");
+    if (!rooms.tryHold(vehicle.email, input.start, input.end)) {
+      throw new BookingError(409, 'Ce véhicule vient d’être réservé par quelqu’un d’autre.');
+    }
+
+    const id = randomUUID();
+    let event: GraphEvent;
+    try {
+      event = await graph.request<GraphEvent>('POST', this.eventsPath, {
+        body: {
+          subject: vehicleSubject(vehicle.name, reason, this.deps.partnerDisplayName, this.deps.subjectPrefix),
+          body: {
+            contentType: 'html',
+            content: vehicleBookingBody({ vehicleName: vehicle.name, departure: formatDateTime(input.start), return: formatDateTime(input.end), reason }),
+          },
+          start: { dateTime: `${input.start}:00`, timeZone: rules.timeZone },
+          end: { dateTime: `${input.end}:00`, timeZone: rules.timeZone },
+          location: { displayName: vehicle.name, locationEmailAddress: vehicle.email },
+          attendees: [
+            { type: 'resource', emailAddress: { address: vehicle.email, name: vehicle.name } },
+            { type: 'required', emailAddress: { address: user.email, name: user.name } },
+          ],
+          isOnlineMeeting: false,
+          allowNewTimeProposals: false,
+          responseRequested: false,
+          transactionId: id,
+        },
+      });
+    } catch (err) {
+      rooms.releaseHold(vehicle.email, input.start, input.end);
+      throw err;
+    }
+
+    const record: BookingRecord = {
+      partitionKey: user.oid,
+      rowKey: id,
+      kind: 'vehicle',
+      eventId: event.id,
+      roomEmail: vehicle.email,
+      roomName: vehicle.name,
+      start: input.start,
+      end: input.end,
+      subject: reason,
+      bookerEmail: user.email,
+      attendees: '[]',
+      status: 'active',
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await store.create(record);
+    } catch (err) {
+      // Pas d'événement orphelin : sans trace en base, l'utilisateur ne pourrait pas l'annuler.
+      await graph
+        .request('POST', `${this.eventsPath}/${encodeURIComponent(event.id)}/cancel`, { body: { comment: 'Réservation annulée (erreur technique).' } })
+        .catch(() => undefined);
+      rooms.releaseHold(vehicle.email, input.start, input.end);
+      throw err;
+    }
+
+    rooms.recordBooking(vehicle.email, input.start, input.end);
+    await audit.write({
+      action: 'booking.create',
+      outcome: 'success',
+      userOid: user.oid,
+      userEmail: user.email,
+      homeTenantId: user.homeTenantId,
+      ip,
+      details: { bookingId: id, kind: 'vehicle', vehicle: vehicle.email, start: input.start, end: input.end },
+    });
+    return toView(record, 'pending', null);
   }
 
   private async createEvent(
@@ -248,6 +387,7 @@ export class BookingService {
     const record: BookingRecord = {
       partitionKey: user.oid,
       rowKey: id,
+      kind: 'room',
       eventId: event.id,
       roomEmail: room.email,
       roomName: room.name,
@@ -295,8 +435,8 @@ export class BookingService {
   async listUpcoming(user: SessionUser): Promise<BookingView[]> {
     const { store, graph, rules, rooms } = this.deps;
     const [stored, currentRooms] = await Promise.all([store.listUpcoming(user.oid, nowLocal(rules.timeZone)), rooms.listRooms().catch(() => [])]);
-    // Nom actuel de la salle (renommée depuis la réservation), à défaut celui enregistré.
-    const names = new Map(currentRooms.map((r) => [r.email, r.name]));
+    // Nom actuel de la salle ou du véhicule (renommé depuis la réservation), à défaut celui enregistré.
+    const names = new Map([...currentRooms, ...rooms.listVehicles()].map((r) => [r.email, r.name]));
     const records = stored.map((r) => ({ ...r, roomName: names.get(r.roomEmail) ?? r.roomName }));
     return Promise.all(
       records.map(async (record) => {
@@ -328,7 +468,12 @@ export class BookingService {
 
     try {
       await graph.request('POST', `${this.eventsPath}/${encodeURIComponent(record.eventId)}/cancel`, {
-        body: { comment: `Réunion annulée par ${user.name} via le portail de réservation.` },
+        body: {
+          comment:
+            record.kind === 'vehicle'
+              ? `Réservation du véhicule annulée par ${user.name} via le portail de réservation.`
+              : `Réunion annulée par ${user.name} via le portail de réservation.`,
+        },
       });
     } catch (err) {
       if (!(err instanceof GraphError && err.status === 404)) throw err;
@@ -358,6 +503,8 @@ function statusOf(event: GraphEvent, roomEmail: string): BookingStatus {
 function toView(record: BookingRecord, status: BookingStatus, joinUrl: string | null): BookingView {
   return {
     id: record.rowKey,
+    // Réservations antérieures aux véhicules : sans type, ce sont des salles.
+    kind: record.kind ?? 'room',
     roomEmail: record.roomEmail,
     roomName: record.roomName,
     start: record.start,

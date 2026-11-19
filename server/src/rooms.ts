@@ -1,5 +1,5 @@
 import type { GraphClient } from './graph.js';
-import { graphToLocal } from './time.js';
+import { addDays, graphToLocal } from './time.js';
 
 export interface Room {
   email: string;
@@ -70,7 +70,11 @@ export interface DirectoryRoom {
   accessible?: boolean | null;
   hasVideo?: boolean | null;
   hasDisplay?: boolean | null;
+  /** Type de boîte Exchange : salle (RoomMailbox) ou véhicule (EquipmentMailbox). Absent = salle. */
+  kind?: 'room' | 'vehicle' | null;
 }
+
+const isVehicle = (d: DirectoryRoom) => d.kind === 'vehicle';
 
 function placeToRoom(p: GraphRoom): Room {
   return {
@@ -155,6 +159,8 @@ export class RoomService {
   private availability = new Map<string, { at: number; value: Map<string, BusySlot[] | null> }>();
   // Lectures du planning en cours, par date : plusieurs utilisateurs sur la même date = un seul appel Graph.
   private availabilityLoading = new Map<string, Promise<Map<string, BusySlot[] | null>>>();
+  // Occupation des véhicules, par semaine (clé : premier jour affiché).
+  private vehicleAvailability = new Map<string, { at: number; value: Map<string, BusySlot[] | null> }>();
   private recent = new Map<string, RecentChange>();
   private directorySyncedAt: number | null = null;
   private readonly isExcluded: (email: string) => boolean;
@@ -167,9 +173,45 @@ export class RoomService {
     private directory: DirectoryRoom[] = [],
     excludedRooms: string[] = [],
     roomNamePrefix = '',
+    /** Préfixe d'adresse des véhicules présentés (ex. « vehicule.montpellier ») ; vide = aucun véhicule. */
+    private readonly vehiclePrefix = '',
   ) {
     this.isExcluded = roomExclusion(excludedRooms);
     this.shortName = roomNameShortener(roomNamePrefix);
+  }
+
+  /**
+   * Véhicules réservables : boîtes équipement de l'annuaire Exchange (l'API Places ne liste pas les
+   * équipements) dont l'adresse principale commence par le préfixe configuré.
+   */
+  listVehicles(): Room[] {
+    const prefix = this.vehiclePrefix.trim().toLowerCase();
+    if (!prefix) return [];
+    return this.directory
+      .filter((d) => isVehicle(d) && d.email.toLowerCase().startsWith(prefix) && !this.isExcluded(d.email))
+      .map((d) => directoryToRoom(d, undefined))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }
+
+  getVehicle(email: string): Room | undefined {
+    return this.listVehicles().find((v) => v.email === email.toLowerCase());
+  }
+
+  /** Occupation des véhicules sur 7 jours à partir de `firstDay` (mise en cache quelques secondes). */
+  async getVehicleAvailability(firstDay: string): Promise<Map<string, BusySlot[] | null>> {
+    const from = `${firstDay}T00:00`;
+    const to = `${addDays(firstDay, 7)}T00:00`;
+    const cached = this.vehicleAvailability.get(firstDay);
+    if (cached && Date.now() - cached.at < AVAILABILITY_TTL_MS) return this.withRecentChanges(cached.value, from, to);
+    const vehicles = this.listVehicles();
+    if (vehicles.length === 0) return new Map();
+    const { value, complete } = await this.fetchBusySlots(
+      vehicles.map((v) => v.email),
+      from,
+      to,
+    );
+    if (complete) this.vehicleAvailability.set(firstDay, { at: Date.now(), value });
+    return this.withRecentChanges(value, from, to);
   }
 
   /** Annuaire Exchange à jour : pris en compte immédiatement. */
@@ -202,7 +244,7 @@ export class RoomService {
       fromPlaces = await this.fetchRooms();
     } catch (err) {
       // Places indisponible : l'annuaire Exchange suffit à afficher les salles.
-      if (this.directory.length === 0) throw err;
+      if (!this.directory.some((d) => !isVehicle(d))) throw err;
       console.warn(JSON.stringify({ type: 'places_unavailable', message: (err as Error).message }));
     }
     // Les salles « reserved » sont en accès libre, sans réservation possible.
@@ -212,10 +254,12 @@ export class RoomService {
     // Annuaire synchronisé récemment : il fait foi, pour la liste des salles (ajouts et suppressions)
     // comme pour leurs informations ; Places ne complète que ce qu'Exchange n'a pas fourni. Sinon :
     // Places, complété par l'annuaire pour les salles pas encore synchronisées.
-    const authoritative = this.directory.length > 0 && this.directorySyncedAt !== null && Date.now() - this.directorySyncedAt < DIRECTORY_FRESH_MS;
-    const fromDirectory = this.directory.filter((r) => !places.has(r.email));
+    // Les véhicules de l'annuaire ne sont jamais des salles.
+    const directoryRooms = this.directory.filter((d) => !isVehicle(d));
+    const authoritative = directoryRooms.length > 0 && this.directorySyncedAt !== null && Date.now() - this.directorySyncedAt < DIRECTORY_FRESH_MS;
+    const fromDirectory = directoryRooms.filter((r) => !places.has(r.email));
     const merged = authoritative
-      ? this.directory.map((d) => directoryToRoom(d, places.get(d.email)))
+      ? directoryRooms.map((d) => directoryToRoom(d, places.get(d.email)))
       : [...places.values(), ...fromDirectory.map((d) => directoryToRoom(d, undefined))];
     // Salles exclues par la configuration : absentes de la liste, donc ni affichées, ni interrogées,
     // ni réservables (la création d'une réservation vérifie la salle dans cette liste).
@@ -331,6 +375,7 @@ export class RoomService {
     if (this.recent.get(key)?.kind === 'booked') {
       this.recent.delete(key);
       this.availability.delete(start.slice(0, 10));
+      this.vehicleAvailability.clear();
     }
   }
 
@@ -338,6 +383,8 @@ export class RoomService {
     const room = roomEmail.toLowerCase();
     this.recent.set(`${room}|${start}|${end}`, { kind, room, start, end, at: Date.now() });
     this.availability.delete(start.slice(0, 10));
+    // Une réservation de véhicule peut couvrir plusieurs semaines : tout le cache véhicules est relu.
+    this.vehicleAvailability.clear();
   }
 
   /** Applique les réservations et annulations récentes qu'Exchange n'a peut-être pas encore traitées. */

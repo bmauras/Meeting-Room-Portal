@@ -228,3 +228,27 @@ test('nom court : appliqué à la liste et au tri, salle trouvée par getRoom', 
   assert.deepEqual((await rooms.listRooms()).map((r) => r.name), ['Atelier', 'Bora', 'Zanzibar']);
   assert.equal((await rooms.getRoom('a@contoso.com'))?.name, 'Zanzibar');
 });
+
+test('véhicules : boîtes équipement du préfixe uniquement, jamais parmi les salles', async () => {
+  const rooms = new RoomService(placesGraph([{ emailAddress: 'salle@contoso.com', displayName: 'Salle' }]), 'org@contoso.com', 'Europe/Paris', [], [], '', 'vehicule.montpellier');
+  rooms.setDirectory(
+    [
+      { email: 'salle@contoso.com', name: 'Salle', kind: 'room' },
+      { email: 'vehicule.montpellier.clio@contoso.com', name: 'Clio', kind: 'vehicle' },
+      { email: 'vehicule.montpellier.kangoo@contoso.com', name: 'Kangoo', kind: 'vehicle' },
+      { email: 'vehicule.lyon.zoe@contoso.com', name: 'Zoé Lyon', kind: 'vehicle' },
+      { email: 'projecteur@contoso.com', name: 'Projecteur', kind: 'vehicle' },
+    ],
+    Date.now(),
+  );
+  assert.deepEqual(rooms.listVehicles().map((v) => v.name), ['Clio', 'Kangoo']);
+  assert.deepEqual((await rooms.listRooms()).map((r) => r.email), ['salle@contoso.com']);
+  assert.equal(rooms.getVehicle('VEHICULE.MONTPELLIER.CLIO@contoso.com')?.name, 'Clio');
+  assert.equal(rooms.getVehicle('vehicule.lyon.zoe@contoso.com'), undefined);
+});
+
+test('véhicules : aucun sans préfixe configuré', () => {
+  const rooms = new RoomService(placesGraph([]), 'org@contoso.com', 'Europe/Paris');
+  rooms.setDirectory([{ email: 'vehicule.montpellier.clio@contoso.com', name: 'Clio', kind: 'vehicle' }], Date.now());
+  assert.deepEqual(rooms.listVehicles(), []);
+});

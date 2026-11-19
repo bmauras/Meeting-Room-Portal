@@ -6,11 +6,23 @@ import { Dialog } from './Dialog';
 import { MyBookings } from './MyBookings';
 import { roomStatus, slotKey, type RoomStatus } from './status';
 import { Timeline } from './Timeline';
+import { VehiclePlanning } from './VehiclePlanning';
 import { ToastRegion, useToasts } from './Toasts';
 import { addDays, formatDate, isWeekend, nowLocal, relativeDay } from './time';
 
 type View = 'calendar' | 'list';
+type Resource = 'rooms' | 'vehicles';
 const VIEW_KEY = 'roomportal.view';
+const RESOURCE_KEY = 'roomportal.resource';
+
+function readResource(enabled: boolean): Resource {
+  if (!enabled) return 'rooms';
+  try {
+    return localStorage.getItem(RESOURCE_KEY) === 'vehicles' ? 'vehicles' : 'rooms';
+  } catch {
+    return 'rooms';
+  }
+}
 const CAPACITIES = [0, 2, 4, 6, 8, 10, 15, 20];
 
 function readView(): View {
@@ -46,6 +58,7 @@ export function Portal({ me }: { me: Me }) {
   const today = clock.slice(0, 10);
   const [date, setDate] = useState(() => firstBookableDate(me, me.today));
   const [view, setView] = useState<View>(readView);
+  const [resource, setResource] = useState<Resource>(() => readResource(me.vehiclesEnabled));
   const [rooms, setRooms] = useState<Room[] | null>(null);
   const [availability, setAvailability] = useState<Availability | null>(null);
   const [bookings, setBookings] = useState<Booking[] | null>(null);
@@ -179,10 +192,16 @@ export function Portal({ me }: { me: Me }) {
 
   function onBooked(booking: Booking) {
     setDraft(null);
+    const startDay = booking.start.slice(0, 10);
+    const endDay = booking.end.slice(0, 10);
     notify(
       'success',
       'Réservation envoyée',
-      `${booking.roomName} · ${relativeDay(booking.start.slice(0, 10), today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. L’invitation Teams arrive par e-mail.`,
+      booking.kind === 'vehicle'
+        ? startDay === endDay
+          ? `${booking.roomName} · ${relativeDay(startDay, today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. La réservation arrive par e-mail.`
+          : `${booking.roomName} · du ${relativeDay(startDay, today).toLowerCase()}, ${booking.start.slice(11)} au ${relativeDay(endDay, today).toLowerCase()}, ${booking.end.slice(11)}. La réservation arrive par e-mail.`
+        : `${booking.roomName} · ${relativeDay(startDay, today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. L’invitation Teams arrive par e-mail.`,
     );
     // Affichage immédiat, puis réconciliation avec le serveur.
     setBookings((prev) => [...(prev ?? []).filter((b) => b.id !== booking.id), booking].sort((a, b) => a.start.localeCompare(b.start)));
@@ -230,9 +249,31 @@ export function Portal({ me }: { me: Me }) {
       <header className="topbar">
         <div className="brand">
           <Logo />
-          <span className="brand-name">Réservation de salles</span>
+          <span className="brand-name">{me.vehiclesEnabled ? 'Réservations' : 'Réservation de salles'}</span>
           <span className="brand-partner">{me.partnerDisplayName}</span>
         </div>
+        {me.vehiclesEnabled && (
+          <div className="segmented resource-switch" role="group" aria-label="Type de ressource">
+            {(['rooms', 'vehicles'] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={resource === r ? 'active' : ''}
+                aria-pressed={resource === r}
+                onClick={() => {
+                  setResource(r);
+                  try {
+                    localStorage.setItem(RESOURCE_KEY, r);
+                  } catch {
+                    // stockage indisponible : le choix n'est simplement pas retenu
+                  }
+                }}
+              >
+                {r === 'rooms' ? 'Salles' : 'Véhicules'}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="topbar-user">
           <span className="avatar" aria-hidden="true">
             {initials(me.user.name)}
@@ -248,6 +289,9 @@ export function Portal({ me }: { me: Me }) {
       </header>
 
       <main className="layout">
+        {resource === 'vehicles' ? (
+          <VehiclePlanning me={me} clock={clock} bookings={bookings} onBooked={onBooked} />
+        ) : (
         <section className="card planning" id="planning" tabIndex={-1} aria-labelledby="planning-title">
           <div className="planning-header">
             <div className="date-nav">
@@ -392,6 +436,7 @@ export function Portal({ me }: { me: Me }) {
             </>
           )}
         </section>
+        )}
 
         <aside className="side-column">
           <MyBookings bookings={bookings} today={today} onCancelled={onCancelled} notify={notify} />

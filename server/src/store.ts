@@ -4,6 +4,8 @@ export interface BookingRecord {
   /** oid de l'utilisateur : toute lecture passe par sa partition, ce qui garantit l'appartenance. */
   partitionKey: string;
   rowKey: string;
+  /** Salle ou véhicule ; absent sur les réservations antérieures aux véhicules (= salle). */
+  kind?: 'room' | 'vehicle';
   eventId: string;
   roomEmail: string;
   roomName: string;

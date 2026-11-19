@@ -64,6 +64,13 @@ const schema = z
     EXCLUDED_ROOMS: csv,
     // Préfixe retiré du nom des salles à l'affichage (ex. « Meeting Room - »). Vide = noms complets.
     ROOM_NAME_PREFIX: z.string().max(100).default(''),
+    // Véhicules réservables : boîtes équipement dont l'adresse commence par ce préfixe (ex. « vehicule.montpellier »).
+    // Vide = onglet Véhicules masqué.
+    VEHICLE_EMAIL_PREFIX: z
+      .string()
+      .max(64)
+      .default('')
+      .transform((s) => s.trim().toLowerCase()),
 
     STORAGE_TABLE_ENDPOINT: z.string().url(),
     STORAGE_CONNECTION_STRING: z.string().optional(),
@@ -76,6 +83,10 @@ const schema = z
     BOOKING_SLOT_MINUTES: z.coerce.number().int().min(5).max(60).default(15),
     BOOKING_MAX_DURATION_MINUTES: z.coerce.number().int().positive().default(240),
     BOOKING_HORIZON_DAYS: z.coerce.number().int().positive().max(365).default(30),
+    // Véhicules : durée maximale d'une réservation en jours (0 = sans limite) et délai de réservation
+    // (par défaut celui des salles). À aligner sur MaximumDurationInMinutes / BookingWindowInDays des boîtes.
+    VEHICLE_MAX_DURATION_DAYS: z.coerce.number().int().min(0).max(365).default(0),
+    VEHICLE_HORIZON_DAYS: z.coerce.number().int().positive().max(365).optional(),
     // Réservations créées par heure et par utilisateur (fenêtre fixe, échecs non comptés).
     BOOKING_MAX_PER_HOUR: z.coerce.number().int().positive().default(20),
     BOOKING_MAX_ACTIVE_PER_USER: z.coerce.number().int().positive().default(10),

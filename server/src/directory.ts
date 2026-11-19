@@ -24,6 +24,8 @@ const payload = z.object({
         accessible: z.boolean().nullable().optional(),
         hasVideo: z.boolean().nullable().optional(),
         hasDisplay: z.boolean().nullable().optional(),
+        // Salle (RoomMailbox) ou véhicule (EquipmentMailbox) ; absent = salle (runbook antérieur).
+        kind: z.enum(['room', 'vehicle']).optional(),
       }),
     )
     .max(5000),
@@ -113,6 +115,7 @@ function serialize(room: DirectoryRoom): string {
     accessible: room.accessible ?? null,
     hasVideo: room.hasVideo ?? null,
     hasDisplay: room.hasDisplay ?? null,
+    kind: room.kind ?? 'room',
   });
 }
 

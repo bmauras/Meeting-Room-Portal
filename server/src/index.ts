@@ -46,12 +46,14 @@ const rules: BookingRules = {
   slotMinutes: config.BOOKING_SLOT_MINUTES,
   maxDurationMinutes: config.BOOKING_MAX_DURATION_MINUTES,
   horizonDays: config.BOOKING_HORIZON_DAYS,
+  vehicleMaxDurationDays: config.VEHICLE_MAX_DURATION_DAYS,
+  vehicleHorizonDays: config.VEHICLE_HORIZON_DAYS ?? config.BOOKING_HORIZON_DAYS,
   allowWeekends: config.BOOKING_ALLOW_WEEKENDS,
   allowedAttendeeDomains: config.ALLOWED_ATTENDEE_DOMAINS,
 };
 
 const graph = new GraphClient(credential, config.TIME_ZONE);
-const rooms = new RoomService(graph, config.ORGANIZER_UPN, config.TIME_ZONE, config.ROOM_DIRECTORY, config.EXCLUDED_ROOMS, config.ROOM_NAME_PREFIX);
+const rooms = new RoomService(graph, config.ORGANIZER_UPN, config.TIME_ZONE, config.ROOM_DIRECTORY, config.EXCLUDED_ROOMS, config.ROOM_NAME_PREFIX, config.VEHICLE_EMAIL_PREFIX);
 if (config.EXCLUDED_ROOMS.length) console.log(JSON.stringify({ type: 'rooms_excluded', patterns: config.EXCLUDED_ROOMS }));
 const directoryStore = new DirectoryStore(directoryTable);
 // Dernier annuaire transmis par le runbook (prioritaire sur celui relevé au déploiement).

@@ -1398,3 +1398,59 @@ input[aria-invalid='true'] {
 .login-card .button-large {
   width: 100%;
 }
+
+/* ==========================================================================
+   Véhicules : sélecteur Salles | Véhicules et planning à la semaine
+   ========================================================================== */
+.resource-switch {
+  flex: none;
+}
+.vehicle-week {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.vehicle-row {
+  display: grid;
+  grid-template-columns: 200px repeat(5, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: center;
+}
+.vehicle-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.vehicle-day-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+}
+.vehicle-day-label.today {
+  color: var(--primary);
+}
+.vehicle-track {
+  height: 40px;
+}
+@media (max-width: 640px) {
+  /* Petits écrans : la grille garde sa largeur et défile horizontalement. */
+  .vehicle-week {
+    overflow-x: auto;
+  }
+  .vehicle-row {
+    grid-template-columns: 120px repeat(5, 72px);
+  }
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .resource-switch {
+    order: 3;
+    width: 100%;
+  }
+  .resource-switch button {
+    flex: 1;
+  }
+}

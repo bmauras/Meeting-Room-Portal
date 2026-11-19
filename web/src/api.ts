@@ -8,11 +8,18 @@ export interface Rules {
   allowWeekends: boolean;
   maxActivePerUser: number;
   allowedAttendeeDomains: string[];
+  /** Véhicules : durée maximale en jours (0 = sans limite). */
+  vehicleMaxDurationDays: number;
+  vehicleHorizonDays: number;
 }
 
 export interface Me {
   user: { name: string; email: string };
   partnerDisplayName: string;
+  /** Onglet Véhicules disponible. */
+  vehiclesEnabled: boolean;
+  /** Dernier jour réservable pour un véhicule. */
+  vehicleMaxDate: string;
   now: string;
   today: string;
   maxDate: string;
@@ -42,8 +49,16 @@ export interface Availability {
 
 export type BookingStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled';
 
+export type ResourceKind = 'room' | 'vehicle';
+
+export interface VehicleAvailability {
+  from: string;
+  vehicles: { email: string; busy: BusySlot[] | null }[];
+}
+
 export interface Booking {
   id: string;
+  kind: ResourceKind;
   roomEmail: string;
   roomName: string;
   start: string;
@@ -55,6 +70,7 @@ export interface Booking {
 }
 
 export interface NewBooking {
+  kind?: ResourceKind;
   roomEmail: string;
   start: string;
   end: string;
@@ -94,6 +110,8 @@ export const api = {
   me: () => call<Me>('GET', '/api/me'),
   rooms: () => call<Room[]>('GET', '/api/rooms'),
   availability: (date: string) => call<Availability>('GET', `/api/availability?date=${encodeURIComponent(date)}`),
+  vehicles: () => call<Room[]>('GET', '/api/vehicles'),
+  vehicleAvailability: (from: string) => call<VehicleAvailability>('GET', `/api/vehicle-availability?from=${encodeURIComponent(from)}`),
   bookings: () => call<Booking[]>('GET', '/api/bookings'),
   createBooking: (booking: NewBooking) => call<Booking>('POST', '/api/bookings', booking),
   cancelBooking: (id: string) => call<void>('DELETE', `/api/bookings/${encodeURIComponent(id)}`),

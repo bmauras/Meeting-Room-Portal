@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { invitationBody, meetingSubject, type MeetingDetails } from './bookings.js';
+import { invitationBody, meetingSubject, vehicleBookingBody, vehicleSubject, type MeetingDetails } from './bookings.js';
 
 const details: MeetingDetails = {
   roomName: 'Boavista',
@@ -37,4 +37,18 @@ test('objet : préfixe configuré, à défaut le préfixe partenaire', () => {
   assert.equal(meetingSubject('Test 3', 'URBASOLAR', '[VOLKSWIND]'), '[VOLKSWIND] Test 3');
   assert.equal(meetingSubject('Test 3', 'URBASOLAR', '  '), '[Réservation de salle – URBASOLAR] Test 3');
   assert.equal(meetingSubject('Test 3', 'URBASOLAR'), '[Réservation de salle – URBASOLAR] Test 3');
+});
+
+test('véhicule : réservation sans Teams, motif facultatif', () => {
+  const html = vehicleBookingBody({ vehicleName: 'Clio', departure: 'mercredi 25 novembre 2026, 08:00', return: 'jeudi 26 novembre 2026, 17:00', reason: 'Nîmes' });
+  assert.match(html, /Votre réservation de véhicule est enregistrée/);
+  assert.match(html, /Départ :<\/b> mercredi 25 novembre 2026, 08:00<br><b>Retour :<\/b> jeudi 26 novembre 2026, 17:00<br><b>Motif :<\/b> Nîmes/);
+  assert.match(html, /Bonne journée et à bientôt !/);
+  assert.doesNotMatch(html, /Teams/);
+  assert.doesNotMatch(vehicleBookingBody({ vehicleName: 'Clio', departure: 'a', return: 'b', reason: '' }), /Motif/);
+});
+
+test('véhicule : objet', () => {
+  assert.equal(vehicleSubject('Clio', 'Nîmes', 'URBASOLAR', '[VOLKSWIND]'), '[VOLKSWIND] Véhicule Clio – Nîmes');
+  assert.equal(vehicleSubject('Clio', '', 'URBASOLAR', '[VOLKSWIND]'), '[VOLKSWIND] Véhicule Clio');
 });

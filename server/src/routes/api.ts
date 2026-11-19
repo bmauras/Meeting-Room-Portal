@@ -45,6 +45,9 @@ export function apiRouter(deps: { config: Config; sessions: Sessions; rooms: Roo
     res.json({
       user: { name: user.name, email: user.email },
       partnerDisplayName: config.PARTNER_DISPLAY_NAME,
+      // Onglet Véhicules affiché seulement si un préfixe de véhicules est configuré.
+      vehiclesEnabled: Boolean(config.VEHICLE_EMAIL_PREFIX),
+      vehicleMaxDate: addDays(now.slice(0, 10), rules.vehicleHorizonDays ?? rules.horizonDays),
       now,
       today: now.slice(0, 10),
       maxDate: addDays(now.slice(0, 10), rules.horizonDays),
@@ -58,6 +61,8 @@ export function apiRouter(deps: { config: Config; sessions: Sessions; rooms: Roo
         allowWeekends: rules.allowWeekends,
         maxActivePerUser: config.BOOKING_MAX_ACTIVE_PER_USER,
         allowedAttendeeDomains: rules.allowedAttendeeDomains,
+        vehicleMaxDurationDays: rules.vehicleMaxDurationDays ?? 0,
+        vehicleHorizonDays: rules.vehicleHorizonDays ?? rules.horizonDays,
       },
     });
   });
@@ -79,6 +84,24 @@ export function apiRouter(deps: { config: Config; sessions: Sessions; rooms: Roo
       }
       const [list, busy] = await Promise.all([rooms.listRooms(), rooms.getDayAvailability(date, rules.dayStart, rules.dayEnd)]);
       res.json({ date, rooms: list.map((r) => ({ email: r.email, busy: busy.get(r.email) ?? null })) });
+    }),
+  );
+
+  router.get('/vehicles', (_req, res) => {
+    res.json(rooms.listVehicles());
+  });
+
+  // Occupation des véhicules sur 7 jours à partir de `from` (premier jour de la semaine affichée).
+  router.get(
+    '/vehicle-availability',
+    wrap(async (req, res) => {
+      const from = String(req.query.from ?? '');
+      const today = nowLocal(rules.timeZone).slice(0, 10);
+      if (!isValidDate(from) || from < addDays(today, -7) || from > addDays(today, rules.vehicleHorizonDays ?? rules.horizonDays)) {
+        return res.status(400).json({ error: 'Date invalide.' });
+      }
+      const busy = await rooms.getVehicleAvailability(from);
+      res.json({ from, vehicles: rooms.listVehicles().map((v) => ({ email: v.email, busy: busy.get(v.email) ?? null })) });
     }),
   );
 

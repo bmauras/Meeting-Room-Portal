@@ -42,6 +42,7 @@ try {
         email    = $email
         name     = $_.DisplayName
         capacity = if ($capacity -gt 0) { $capacity } else { $null }
+        kind     = 'room'
       }
       if ($place) {
         $room.building = Get-Text $place.Building
@@ -54,6 +55,16 @@ try {
       }
       $room
     })
+
+  # Véhicules : boîtes équipement. Variable facultative VehicleEmailPrefix (ex. « vehicule.montpellier ») ;
+  # sans elle, toutes les boîtes équipement sont transmises et le portail ne présente que celles de son préfixe.
+  $vehiclePrefix = $null
+  try { $vehiclePrefix = "$(Get-AutomationVariable -Name 'VehicleEmailPrefix')".Trim().ToLowerInvariant() } catch { }
+  $vehicles = @(Get-Mailbox -RecipientTypeDetails EquipmentMailbox -ResultSize Unlimited | ForEach-Object {
+      $email = $_.PrimarySmtpAddress.ToString().ToLowerInvariant()
+      if ($vehiclePrefix -and -not $email.StartsWith($vehiclePrefix)) { return }
+      [ordered]@{ email = $email; name = $_.DisplayName; kind = 'vehicle' }
+    })
 } finally {
   Disconnect-ExchangeOnline -Confirm:$false
 }
@@ -61,9 +72,10 @@ try {
 $identity = Invoke-RestMethod -Headers @{ 'X-IDENTITY-HEADER' = $env:IDENTITY_HEADER } `
   -Uri "$($env:IDENTITY_ENDPOINT)?resource=$([uri]::EscapeDataString($audience))&client_id=$clientId&api-version=2019-08-01"
 
-$body = @{ rooms = $rooms } | ConvertTo-Json -Depth 4 -Compress
+$body = @{ rooms = @($rooms + $vehicles) } | ConvertTo-Json -Depth 4 -Compress
 $result = Invoke-RestMethod -Method Post -Uri "$portalUrl/api/internal/room-directory" `
   -Headers @{ Authorization = "Bearer $($identity.access_token)" } `
   -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 
-Write-Output "$($result.count) salle(s) transmise(s) au portail : $($result.added) ajoutée(s), $($result.updated) modifiée(s), $($result.removed) retirée(s)."
+Write-Output "$($rooms.Count) salle(s) et $($vehicles.Count) véhicule(s) relevés."
+Write-Output "$($result.count) ressource(s) transmise(s) au portail : $($result.added) ajoutée(s), $($result.updated) modifiée(s), $($result.removed) retirée(s)."

@@ -26,7 +26,11 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
     try {
       await api.cancelBooking(booking.id);
       onCancelled(booking);
-      notify('success', 'Réservation annulée', `${booking.roomName} est de nouveau disponible. Les participants sont prévenus.`);
+      notify(
+        'success',
+        'Réservation annulée',
+        booking.kind === 'vehicle' ? `${booking.roomName} est de nouveau disponible.` : `${booking.roomName} est de nouveau disponible. Les participants sont prévenus.`,
+      );
       setConfirming(null);
     } catch (err) {
       notify('error', 'Annulation impossible', err instanceof Error ? err.message : undefined);
@@ -58,7 +62,7 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
             <path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
           <p>Aucune réservation à venir.</p>
-          <p className="muted small">Choisissez un créneau libre dans le planning pour réserver une salle.</p>
+          <p className="muted small">Choisissez un créneau libre dans le planning pour réserver.</p>
         </div>
       ) : (
         [...groups.entries()].map(([day, items]) => (
@@ -71,14 +75,19 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
                   <li key={b.id} className="booking-item">
                     <div className="booking-time">
                       <span>{b.start.slice(11)}</span>
-                      <span className="muted">{b.end.slice(11)}</span>
+                      {/* Véhicule sur plusieurs jours : date de retour avant l'heure. */}
+                      <span className="muted">
+                        {b.end.slice(0, 10) !== b.start.slice(0, 10) && `→ ${b.end.slice(8, 10)}/${b.end.slice(5, 7)} `}
+                        {b.end.slice(11)}
+                      </span>
                     </div>
                     <div className="booking-main">
                       <div className="booking-head">
-                        <strong className="booking-subject">{b.subject}</strong>
+                        <strong className="booking-subject">{b.subject || (b.kind === 'vehicle' ? 'Réservation de véhicule' : '')}</strong>
                         <span className={`badge ${status.className}`}>{status.label}</span>
                       </div>
                       <p className="muted small">
+                        {b.kind === 'vehicle' && 'Véhicule · '}
                         {b.roomName}
                         {b.attendees.length > 0 && ` · ${b.attendees.length} participant${b.attendees.length > 1 ? 's' : ''}`}
                       </p>
@@ -106,10 +115,25 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
         open={confirming !== null}
         size="small"
         title="Annuler cette réservation ?"
-        description={confirming && `${confirming.subject} · ${confirming.roomName} · ${relativeDay(confirming.start.slice(0, 10), today)}, ${confirming.start.slice(11)}–${confirming.end.slice(11)}`}
+        description={
+          confirming &&
+          [
+            confirming.subject,
+            confirming.roomName,
+            confirming.end.slice(0, 10) === confirming.start.slice(0, 10)
+              ? `${relativeDay(confirming.start.slice(0, 10), today)}, ${confirming.start.slice(11)}–${confirming.end.slice(11)}`
+              : `${relativeDay(confirming.start.slice(0, 10), today)}, ${confirming.start.slice(11)} → ${relativeDay(confirming.end.slice(0, 10), today)}, ${confirming.end.slice(11)}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }
         onClose={() => !cancelling && setConfirming(null)}
       >
-        <p>La salle sera libérée et les participants recevront une annulation par e-mail.</p>
+        <p>
+          {confirming?.kind === 'vehicle'
+            ? 'Le véhicule sera libéré et vous recevrez une annulation par e-mail.'
+            : 'La salle sera libérée et les participants recevront une annulation par e-mail.'}
+        </p>
         <div className="dialog-actions">
           <button type="button" className="button button-ghost" data-autofocus onClick={() => setConfirming(null)} disabled={cancelling}>
             Conserver

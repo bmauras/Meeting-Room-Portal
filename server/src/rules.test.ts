@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeAttendees, sanitizeSubject, validateSlot, type BookingRules } from './rules.js';
+import { normalizeAttendees, sanitizeSubject, validateSlot, validateVehicleSlot, type BookingRules } from './rules.js';
 import { addDays, formatLongDate, nowLocal } from './time.js';
 
 const rules: BookingRules = {
@@ -65,4 +65,39 @@ test('helpers de date', () => {
   assert.equal(formatLongDate('2026-11-04'), 'mercredi 4 novembre 2026');
   assert.equal(nowLocal('Europe/Paris', new Date('2026-07-01T08:30:00Z')), '2026-07-01T10:30');
   assert.equal(nowLocal('Europe/Paris', new Date('2026-12-01T08:30:00Z')), '2026-12-01T09:30');
+});
+
+test('véhicule : plusieurs jours sans durée maximale, week-end traversé autorisé', () => {
+  const now = '2026-11-02T09:00';
+  // Lundi 9 → vendredi 13 : une semaine entière, au-delà de toute durée maximale des salles.
+  assert.equal(validateVehicleSlot('2026-11-09T08:00', '2026-11-13T17:00', rules, now), null);
+  // Vendredi → lundi suivant : le week-end est traversé.
+  assert.equal(validateVehicleSlot('2026-11-13T14:00', '2026-11-16T10:00', rules, now), null);
+  // Même journée.
+  assert.equal(validateVehicleSlot('2026-11-09T08:00', '2026-11-09T12:00', rules, now), null);
+});
+
+test('véhicule : départ et retour un jour ouvré, dans les horaires', () => {
+  const now = '2026-11-02T09:00';
+  assert.match(validateVehicleSlot('2026-11-14T09:00', '2026-11-16T10:00', rules, now) ?? '', /jour ouvré/);
+  assert.match(validateVehicleSlot('2026-11-13T09:00', '2026-11-15T10:00', rules, now) ?? '', /jour ouvré/);
+  assert.match(validateVehicleSlot('2026-11-09T07:00', '2026-11-10T10:00', rules, now) ?? '', /départ/);
+  assert.match(validateVehicleSlot('2026-11-09T09:00', '2026-11-10T20:00', rules, now) ?? '', /retour/);
+  assert.match(validateVehicleSlot('2026-11-10T09:00', '2026-11-09T10:00', rules, now) ?? '', /après le départ/);
+  assert.match(validateVehicleSlot('2026-11-02T08:00', '2026-11-03T10:00', rules, now) ?? '', /futur/);
+  assert.match(validateVehicleSlot('2026-11-09T09:10', '2026-11-09T10:00', rules, now) ?? '', /multiples/);
+});
+
+test('véhicule : durée maximale et délai propres aux véhicules', () => {
+  const now = '2026-11-02T09:00';
+  const vehicleRules = { ...rules, vehicleMaxDurationDays: 14, vehicleHorizonDays: 180 };
+  // 14 jours pile (lundi 9 09:00 → lundi 23 09:00) : accepté ; un quart d'heure de plus : refusé.
+  assert.equal(validateVehicleSlot('2026-11-09T09:00', '2026-11-23T09:00', vehicleRules, now), null);
+  assert.match(validateVehicleSlot('2026-11-09T09:00', '2026-11-23T09:15', vehicleRules, now) ?? '', /Durée maximale : 14 jours/);
+  // Au-delà des 30 jours des salles, dans les 180 jours des véhicules.
+  assert.equal(validateVehicleSlot('2027-03-01T08:00', '2027-03-02T17:00', vehicleRules, now), null);
+  // Retour au-delà des 180 jours : refusé, comme le ferait le véhicule.
+  assert.match(validateVehicleSlot('2027-04-27T08:00', '2027-05-03T17:00', vehicleRules, now) ?? '', /180 jours/);
+  // Sans paramètre véhicule : délai des salles, pas de durée maximale.
+  assert.match(validateVehicleSlot('2027-03-01T08:00', '2027-03-02T17:00', rules, now) ?? '', /30 jours/);
 });

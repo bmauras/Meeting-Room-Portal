@@ -6,7 +6,8 @@
   1. Marque la boîte organisatrice (attribut personnalisé) pour l'inclure dans le périmètre.
   2. Contrôle (et corrige avec -FixRoomProcessing) le traitement automatique des salles.
   3. Exchange RBAC for Applications : la Managed Identity reçoit « Application Calendars.ReadWrite »
-     UNIQUEMENT sur les boîtes de salle et la boîte organisatrice.
+     UNIQUEMENT sur les boîtes de salle, la boîte organisatrice et, avec -VehicleEmailPrefix, les
+     boîtes équipement (véhicules) de ce préfixe.
 
   La propagation des droits RBAC for Applications peut prendre de 30 minutes à 2 heures.
   Normalement appelé par deploy.ps1.
@@ -24,7 +25,10 @@ param(
   [string] $SyncClientId,
   [string] $SyncPrincipalId,
   # Fichier JSON où écrire l'annuaire des salles (utilisé quand le script tourne dans un processus séparé).
-  [string] $ResultPath
+  [string] $ResultPath,
+  # Véhicules réservables : boîtes équipement dont l'adresse commence par ce préfixe (ex. vehicule.montpellier).
+  # Vide = aucun véhicule dans le périmètre de l'application.
+  [ValidatePattern('^[a-z0-9._-]*$')] [string] $VehicleEmailPrefix = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -115,6 +119,10 @@ if (-not (Get-ServicePrincipal -Identity $ManagedIdentityPrincipalId -ErrorActio
 }
 
 $filter = "(RecipientTypeDetails -eq 'RoomMailbox') -or ($attribute -eq '$InstanceName')"
+if ($VehicleEmailPrefix) {
+  # Véhicules : seules les boîtes équipement du préfixe, jamais les autres équipements du tenant.
+  $filter += " -or ((RecipientTypeDetails -eq 'EquipmentMailbox') -and (PrimarySmtpAddress -like '$VehicleEmailPrefix*'))"
+}
 if (Get-ManagementScope -Identity $scopeName -ErrorAction SilentlyContinue) {
   Set-ManagementScope -Identity $scopeName -RecipientRestrictionFilter $filter
 } else {

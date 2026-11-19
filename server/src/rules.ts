@@ -9,6 +9,15 @@ export interface BookingRules {
   horizonDays: number;
   allowWeekends: boolean;
   allowedAttendeeDomains: string[];
+  /** Véhicules : durée maximale en jours (0 ou absent = sans limite). */
+  vehicleMaxDurationDays?: number;
+  /** Véhicules : délai de réservation en jours (absent = celui des salles). */
+  vehicleHorizonDays?: number;
+}
+
+/** Minutes écoulées entre deux heures locales 'YYYY-MM-DDTHH:mm'. */
+function minutesBetween(start: string, end: string): number {
+  return (Date.parse(`${end}:00Z`) - Date.parse(`${start}:00Z`)) / 60_000;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -51,6 +60,46 @@ export function validateSlot(start: string, end: string, rules: BookingRules, no
   if (start <= now) return 'Le créneau doit être dans le futur.';
   if (startDate > addDays(now.slice(0, 10), rules.horizonDays)) {
     return `Les réservations sont possibles jusqu'à ${rules.horizonDays} jours à l'avance.`;
+  }
+  return null;
+}
+
+/**
+ * Valide une réservation de véhicule, qui peut couvrir plusieurs jours, sans durée maximale (week-ends
+ * traversés compris). Le départ et le retour tombent chacun un jour réservable, dans les horaires
+ * d'ouverture. Retourne un message d'erreur ou null.
+ */
+export function validateVehicleSlot(start: string, end: string, rules: BookingRules, now: string): string | null {
+  const s = LOCAL_DATETIME.exec(start);
+  const e = LOCAL_DATETIME.exec(end);
+  if (!s || !e) return 'Format de date invalide.';
+  const [, startDate, startTime] = s as unknown as [string, string, string];
+  const [, endDate, endTime] = e as unknown as [string, string, string];
+
+  if (!isValidDate(startDate) || !isValidDate(endDate)) return 'Date invalide.';
+  const startMin = toMinutes(startTime);
+  const endMin = toMinutes(endTime);
+  if (Number.isNaN(startMin) || Number.isNaN(endMin)) return 'Heure invalide.';
+  if (startMin % rules.slotMinutes !== 0 || endMin % rules.slotMinutes !== 0) {
+    return `Les horaires doivent être des multiples de ${rules.slotMinutes} minutes.`;
+  }
+  const dayStart = toMinutes(rules.dayStart);
+  const dayEnd = toMinutes(rules.dayEnd);
+  if (startMin < dayStart || startMin >= dayEnd) return `Le départ doit être entre ${rules.dayStart} et ${rules.dayEnd}.`;
+  if (endMin <= dayStart || endMin > dayEnd) return `Le retour doit être entre ${rules.dayStart} et ${rules.dayEnd}.`;
+  if (!rules.allowWeekends && (isWeekend(startDate) || isWeekend(endDate))) {
+    return 'Le départ et le retour doivent avoir lieu un jour ouvré.';
+  }
+  if (end <= start) return 'Le retour doit être après le départ.';
+  if (start <= now) return 'Le départ doit être dans le futur.';
+  const maxDays = rules.vehicleMaxDurationDays ?? 0;
+  if (maxDays > 0 && minutesBetween(start, end) > maxDays * 24 * 60) {
+    return `Durée maximale : ${maxDays} jour${maxDays > 1 ? 's' : ''}.`;
+  }
+  // Le retour aussi : le véhicule refuserait une réservation qui dépasse sa fenêtre de réservation.
+  const horizon = rules.vehicleHorizonDays ?? rules.horizonDays;
+  if (endDate > addDays(now.slice(0, 10), horizon)) {
+    return `Les véhicules sont réservables jusqu'à ${horizon} jours à l'avance.`;
   }
   return null;
 }
