@@ -43,9 +43,11 @@ function formatFree(minutes: number): string {
 
 /**
  * Statut d'une salle pour la journée affichée. `now` ('HH:mm') n'est fourni que si la date
- * affichée est aujourd'hui : le statut décrit alors la situation à l'instant présent.
+ * affichée est aujourd'hui : le statut décrit alors la situation à l'instant présent. `masculine` :
+ * accords pour un véhicule (« Occupé », « Complet »).
  */
-export function roomStatus(busy: BusySlot[] | null | undefined, date: string, now: string | null, rules: Rules): RoomStatus | null {
+export function roomStatus(busy: BusySlot[] | null | undefined, date: string, now: string | null, rules: Rules, masculine = false): RoomStatus | null {
+  const occupied = masculine ? 'Occupé' : 'Occupée';
   if (busy === undefined) return null;
   if (busy === null) return { tone: 'unknown', label: 'Disponibilité inconnue', bookable: false };
 
@@ -57,11 +59,11 @@ export function roomStatus(busy: BusySlot[] | null | undefined, date: string, no
   const ranges = busyMinutes(busy, date, dayStart, dayEnd).filter(([, e]) => e > from);
   const busyTotal = ranges.reduce((sum, [s, e]) => sum + (e - Math.max(s, from)), 0);
   const freeTotal = dayEnd - from - busyTotal;
-  if (freeTotal < rules.slotMinutes) return { tone: 'busy', label: now ? 'Occupée jusqu’à la fermeture' : 'Complète', bookable: false };
+  if (freeTotal < rules.slotMinutes) return { tone: 'busy', label: now ? `${occupied} jusqu’à la fermeture` : masculine ? 'Complet' : 'Complète', bookable: false };
 
   if (now) {
     const current = ranges.find(([s, e]) => s <= from && e > from);
-    if (current) return { tone: 'busy', label: `Occupée jusqu’à ${fromMinutes(current[1])}`, bookable: true };
+    if (current) return { tone: 'busy', label: `${occupied} jusqu’à ${fromMinutes(current[1])}`, bookable: true };
     const next = ranges[0];
     return next
       ? { tone: 'partial', label: `Libre jusqu’à ${fromMinutes(next[0])}`, bookable: true }

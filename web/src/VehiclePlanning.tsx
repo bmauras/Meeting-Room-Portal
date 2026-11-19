@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Booking, type BusySlot, type Me, type Room } from './api';
+import { CalendarView } from './CalendarView';
 import { Dialog } from './Dialog';
-import { slotKey } from './status';
-import { addDays, fromMinutes, isWeekend, toMinutes } from './time';
+import { roomStatus, slotKey, type RoomStatus } from './status';
+import { addDays, formatDate, fromMinutes, isWeekend, relativeDay, toMinutes } from './time';
 import { VehicleForm } from './VehicleForm';
 
 interface Props {
@@ -18,8 +19,6 @@ interface Draft {
   start: string;
 }
 
-const DAYS_SHOWN = 5;
-
 /** Lundi de la semaine de `date`. */
 function mondayOf(date: string): string {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];
@@ -27,50 +26,51 @@ function mondayOf(date: string): string {
   return addDays(date, -offset);
 }
 
-/** « Lun. 23 » */
-function dayLabel(date: string): string {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  const label = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
-/** « 23 – 27 novembre 2026 » */
-function weekLabel(monday: string): string {
-  const friday = addDays(monday, DAYS_SHOWN - 1);
-  const fmt = (date: string, options: Intl.DateTimeFormatOptions) => {
-    const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-    return new Intl.DateTimeFormat('fr-FR', { ...options, timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
-  };
-  const sameMonth = monday.slice(0, 7) === friday.slice(0, 7);
-  return sameMonth
-    ? `${fmt(monday, { day: 'numeric' })} – ${fmt(friday, { day: 'numeric', month: 'long', year: 'numeric' })}`
-    : `${fmt(monday, { day: 'numeric', month: 'short' })} – ${fmt(friday, { day: 'numeric', month: 'short', year: 'numeric' })}`;
-}
-
 const PLATE = /^(.*?)[\s\-–]*\b([A-Z]{2}-\d{3}-[A-Z]{2})\s*$/i;
 
-/** « NIRO Electrique - BA - GY-524-CW » → modèle « NIRO Electrique - BA » et immatriculation « GY-524-CW ». */
-function splitPlate(name: string): { model: string; plate: string | null } {
-  const match = PLATE.exec(name);
+/** « NIRO Electrique - BA - GY-524-CW » → modèle « NIRO Electrique - BA », immatriculation « GY-524-CW ». */
+function describeVehicle(vehicle: Room): { name: string; meta: string } {
+  const match = PLATE.exec(vehicle.name);
   const model = match?.[1]?.trim();
-  return match && model ? { model, plate: match[2]!.toUpperCase() } : { model: name, plate: null };
+  return match && model ? { name: model, meta: match[2]!.toUpperCase() } : { name: vehicle.name, meta: '' };
+}
+
+/** Plages qui touchent la journée `date` (une réservation de véhicule peut couvrir plusieurs jours). */
+function onDate(busy: BusySlot[], date: string): BusySlot[] {
+  const from = `${date}T00:00`;
+  const to = `${addDays(date, 1)}T00:00`;
+  return busy.filter((b) => b.start < to && b.end > from);
 }
 
 /**
- * Onglet Véhicules : une ligne par véhicule, une colonne par jour ouvré de la semaine. Une
- * réservation peut couvrir plusieurs jours : elle apparaît dans chaque jour qu'elle touche.
+ * Onglet Véhicules : vue calendrier de la journée, une colonne par véhicule, comme pour les salles.
+ * Une réservation sur plusieurs jours apparaît sur chaque journée qu'elle touche.
  */
 export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
   const { rules } = me;
   const today = clock.slice(0, 10);
-  // Le week-end, la semaine en cours est passée : on ouvre sur la suivante.
-  const firstWeek = isWeekend(today) ? addDays(mondayOf(today), 7) : mondayOf(today);
-  const [week, setWeek] = useState(firstWeek);
+  const nowTime = clock.slice(11);
+  const dayStart = toMinutes(rules.dayStart);
+  const dayEnd = toMinutes(rules.dayEnd);
+  const step = rules.slotMinutes;
+
+  const bookableDay = useCallback((day: string) => rules.allowWeekends || !isWeekend(day), [rules.allowWeekends]);
+  /** Premier jour réservable : aujourd'hui s'il reste un créneau, sinon le jour ouvré suivant. */
+  const homeDate = useMemo(() => {
+    let day = today;
+    if (toMinutes(nowTime) + step >= dayEnd) day = addDays(day, 1);
+    while (!bookableDay(day)) day = addDays(day, 1);
+    return day;
+  }, [today, nowTime, step, dayEnd, bookableDay]);
+
+  const [date, setDate] = useState(homeDate);
   const [vehicles, setVehicles] = useState<Room[] | null>(null);
-  const [busyByVehicle, setBusyByVehicle] = useState<Map<string, BusySlot[] | null> | null>(null);
+  const [availability, setAvailability] = useState<{ from: string; busy: Map<string, BusySlot[] | null> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
 
+  // Les disponibilités sont chargées par semaine : changer de jour dans la semaine est immédiat.
+  const week = mondayOf(date);
   const weekRef = useRef(week);
   weekRef.current = week;
   const refresh = useCallback(() => {
@@ -78,7 +78,7 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
     api.vehicleAvailability(requested).then(
       (result) => {
         if (weekRef.current !== requested) return;
-        setBusyByVehicle(new Map(result.vehicles.map((v) => [v.email, v.busy])));
+        setAvailability({ from: requested, busy: new Map(result.vehicles.map((v) => [v.email, v.busy])) });
         setError(null);
       },
       (e: Error) => setError(e.message),
@@ -96,7 +96,7 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
 
   useEffect(loadVehicles, [loadVehicles]);
   useEffect(() => {
-    setBusyByVehicle(null);
+    setAvailability(null);
     refresh();
   }, [week, refresh]);
   // Mes réservations a changé (réservation, annulation) : le planning est relu.
@@ -107,86 +107,92 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
     const timer = window.setInterval(() => document.visibilityState === 'visible' && refresh(), 30_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+  // Passage à minuit : la date affichée ne peut pas rester dans le passé.
+  useEffect(() => {
+    if (date < today) setDate(homeDate);
+  }, [date, today, homeDate]);
 
-  const days = useMemo(() => Array.from({ length: DAYS_SHOWN }, (_, i) => addDays(week, i)), [week]);
+  /** Jour réservable précédent ou suivant, dans les limites (aujourd'hui → délai de réservation). */
+  function shift(direction: 1 | -1): string | null {
+    let day = addDays(date, direction);
+    while (!bookableDay(day)) day = addDays(day, direction);
+    return day < today || day > me.vehicleMaxDate ? null : day;
+  }
+  const previousDate = shift(-1);
+  const nextDate = shift(1);
+
+  const loading = availability === null || availability.from !== week;
+  const now = date === today ? nowTime : null;
+  const busyByVehicle = useMemo(() => {
+    const map = new Map<string, BusySlot[] | null>();
+    if (loading || !availability) return map;
+    for (const [email, busy] of availability.busy) map.set(email, busy ? onDate(busy, date) : null);
+    return map;
+  }, [availability, loading, date]);
+  const statusByVehicle = useMemo(() => {
+    const map = new Map<string, RoomStatus>();
+    if (loading) return map;
+    for (const v of vehicles ?? []) {
+      const status = roomStatus(busyByVehicle.get(v.email) ?? null, date, now, rules, true);
+      if (status) map.set(v.email, status);
+    }
+    return map;
+  }, [vehicles, busyByVehicle, loading, date, now, rules]);
   const mine = useMemo(
     () => new Set((bookings ?? []).filter((b) => b.kind === 'vehicle' && b.status !== 'cancelled' && b.status !== 'declined').map(slotKey)),
     [bookings],
   );
-  const dayStart = toMinutes(rules.dayStart);
-  const dayEnd = toMinutes(rules.dayEnd);
-  const span = dayEnd - dayStart;
-  const pct = (minutes: number) => `${((Math.min(Math.max(minutes, dayStart), dayEnd) - dayStart) / span) * 100}%`;
-  const nowMin = toMinutes(clock.slice(11));
-  const canGoBack = week > firstWeek;
-  const canGoForward = addDays(week, 7) <= me.vehicleMaxDate;
 
-  /** Portion d'une plage occupée sur un jour donné, en minutes, ou null si elle ne le touche pas. */
-  function onDay(slot: BusySlot, day: string): [number, number] | null {
-    const s = slot.start.slice(0, 10) < day ? dayStart : slot.start.slice(0, 10) > day ? null : toMinutes(slot.start.slice(11));
-    const e = slot.end.slice(0, 10) > day ? dayEnd : slot.end.slice(0, 10) < day ? null : toMinutes(slot.end.slice(11));
-    if (s === null || e === null || e <= dayStart || s >= dayEnd || e <= s) return null;
-    return [Math.max(s, dayStart), Math.min(e, dayEnd)];
-  }
-
-  /** Premier départ possible : maintenant (au quart d'heure suivant) ou le prochain jour ouvré. */
+  /** Premier départ possible sur la journée affichée (au quart d'heure suivant si c'est aujourd'hui). */
   function defaultStart(): string {
-    let day = days.find((d) => d >= today) ?? today;
     let minute = dayStart;
-    if (day === today) minute = Math.max(dayStart, Math.floor(nowMin / rules.slotMinutes) * rules.slotMinutes + rules.slotMinutes);
-    if (minute + rules.slotMinutes > dayEnd) {
-      day = addDays(day, 1);
-      while (!rules.allowWeekends && isWeekend(day)) day = addDays(day, 1);
-      minute = dayStart;
-    }
-    return `${day}T${fromMinutes(minute)}`;
+    if (now) minute = Math.max(dayStart, Math.floor(toMinutes(now) / step) * step + step);
+    return `${date}T${fromMinutes(Math.min(minute, dayEnd - step))}`;
   }
 
-  function handleClick(e: React.MouseEvent<HTMLDivElement>, vehicle: Room, day: string, busy: BusySlot[]) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const raw = dayStart + ((e.clientX - rect.left) / rect.width) * span;
-    const minute = Math.floor(raw / rules.slotMinutes) * rules.slotMinutes;
-    if (day < today || minute + rules.slotMinutes > dayEnd || (day === today && minute <= nowMin)) return;
-    const at = `${day}T${fromMinutes(minute)}`;
-    if (busy.some((b) => b.start <= at && b.end > at)) return;
-    setDraft({ vehicle: vehicle.email, start: at });
-  }
-
-  const loading = busyByVehicle === null;
+  const weekendBlocked = !bookableDay(date);
+  const firstBookable = vehicles?.find((v) => statusByVehicle.get(v.email)?.bookable);
 
   return (
     <section className="card planning" id="planning" tabIndex={-1} aria-labelledby="vehicle-planning-title">
       <div className="planning-header">
         <div className="date-nav">
-          <button type="button" className="icon-button bordered" aria-label="Semaine précédente" disabled={!canGoBack} onClick={() => setWeek(addDays(week, -7))}>
+          <button type="button" className="icon-button bordered" aria-label="Jour précédent" disabled={!previousDate} onClick={() => previousDate && setDate(previousDate)}>
             <Chevron direction="left" />
           </button>
           <div className="date-title-block">
             <h1 id="vehicle-planning-title" className="date-title">
-              Véhicules
+              {relativeDay(date, today)}
             </h1>
-            <span className="muted small date-subtitle">{weekLabel(week)}</span>
+            {(date === today || date === addDays(today, 1)) && <span className="muted small date-subtitle">{formatDate(date)}</span>}
           </div>
-          <button type="button" className="icon-button bordered" aria-label="Semaine suivante" disabled={!canGoForward} onClick={() => setWeek(addDays(week, 7))}>
+          <button type="button" className="icon-button bordered" aria-label="Jour suivant" disabled={!nextDate} onClick={() => nextDate && setDate(nextDate)}>
             <Chevron direction="right" />
           </button>
-          {week !== firstWeek && (
-            <button type="button" className="button button-ghost button-small" onClick={() => setWeek(firstWeek)}>
-              Cette semaine
+          {date !== homeDate && (
+            <button type="button" className="button button-ghost button-small" onClick={() => setDate(homeDate)}>
+              Aujourd’hui
             </button>
           )}
         </div>
         <button
           type="button"
           className="button button-primary"
-          disabled={!vehicles?.length}
-          onClick={() => vehicles?.[0] && setDraft({ vehicle: vehicles[0].email, start: defaultStart() })}
+          disabled={!firstBookable || weekendBlocked}
+          onClick={() => firstBookable && setDraft({ vehicle: firstBookable.email, start: defaultStart() })}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
           Nouvelle réservation
         </button>
+      </div>
+
+      <div className="filters" role="group" aria-label="Filtres">
+        <div className="field field-inline">
+          <label htmlFor="vehicle-date">Date</label>
+          <input id="vehicle-date" type="date" value={date} min={today} max={me.vehicleMaxDate} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        </div>
       </div>
 
       {error ? (
@@ -207,6 +213,15 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
             Réessayer
           </button>
         </div>
+      ) : weekendBlocked ? (
+        <div className="state">
+          <p>Le départ et le retour d’un véhicule ne peuvent pas avoir lieu le week-end.</p>
+          {nextDate && (
+            <button type="button" className="button button-secondary" onClick={() => setDate(nextDate)}>
+              Voir le {formatDate(nextDate)}
+            </button>
+          )}
+        </div>
       ) : vehicles === null ? (
         <div className="skeleton-grid" aria-busy="true" aria-label="Chargement des véhicules">
           {Array.from({ length: 3 }, (_, i) => (
@@ -220,58 +235,19 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
         </div>
       ) : (
         <>
-          <div className="vehicle-week" aria-busy={loading}>
-            <div className="vehicle-row vehicle-header" aria-hidden="true">
-              <div />
-              {days.map((day) => (
-                <div key={day} className={`vehicle-day-label${day === today ? ' today' : ''}`}>
-                  {dayLabel(day)}
-                </div>
-              ))}
-            </div>
-            {vehicles.map((vehicle) => {
-              const busy = busyByVehicle?.get(vehicle.email);
-              const unavailable = !loading && busy === null;
-              const { model, plate } = splitPlate(vehicle.name);
-              return (
-                <div key={vehicle.email} className="vehicle-row">
-                  <div className="vehicle-label">
-                    <span className="vehicle-name" title={vehicle.name}>
-                      <span className="vehicle-model">{model}</span>
-                      {plate && <span className="vehicle-plate">{plate}</span>}
-                    </span>
-                    <button
-                      type="button"
-                      className="button button-secondary button-small"
-                      aria-label={`Réserver ${vehicle.name}`}
-                      onClick={() => setDraft({ vehicle: vehicle.email, start: defaultStart() })}
-                    >
-                      Réserver
-                    </button>
-                  </div>
-                  {days.map((day) => {
-                    const past = day < today ? span : day === today ? Math.max(0, Math.min(nowMin, dayEnd) - dayStart) : 0;
-                    return (
-                      <div
-                        key={day}
-                        aria-hidden="true"
-                        className={`timeline-track vehicle-track${busy ? ' clickable' : ''}${unavailable ? ' unavailable' : ''}${loading ? ' loading' : ''}`}
-                        onClick={(e) => busy && handleClick(e, vehicle, day, busy)}
-                      >
-                        {past > 0 && <span className="timeline-past" style={{ width: `${(past / span) * 100}%` }} />}
-                        {busy?.map((b, i) => {
-                          const range = onDay(b, day);
-                          if (!range) return null;
-                          const own = mine.has(slotKey({ roomEmail: vehicle.email, start: b.start, end: b.end }));
-                          return <span key={i} className={own ? 'timeline-busy mine' : 'timeline-busy'} style={{ left: pct(range[0]), width: `calc(${pct(range[1])} - ${pct(range[0])})` }} />;
-                        })}
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </div>
+          <CalendarView
+            rooms={vehicles}
+            busyByRoom={busyByVehicle}
+            statusByRoom={statusByVehicle}
+            mine={mine}
+            loading={loading}
+            rules={rules}
+            date={date}
+            now={now}
+            describe={describeVehicle}
+            busyLabel="Occupé"
+            onSelect={(email, start) => setDraft({ vehicle: email, start: start ? `${date}T${start}` : defaultStart() })}
+          />
           <ul className="legend" aria-label="Légende">
             <li>
               <span className="swatch swatch-free" /> Libre
@@ -282,8 +258,13 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
             <li>
               <span className="swatch swatch-mine" /> Votre réservation
             </li>
+            {now && (
+              <li>
+                <span className="swatch swatch-past" /> Passé
+              </li>
+            )}
             <li className="legend-tip">
-              De {rules.dayStart} à {rules.dayEnd} chaque jour. Cliquez sur une plage libre pour réserver ; un véhicule peut être réservé sur plusieurs jours
+              Cliquez sur un créneau libre pour réserver. Un véhicule peut être réservé sur plusieurs jours
               {rules.vehicleMaxDurationDays > 0 ? `, ${rules.vehicleMaxDurationDays} au maximum` : ''}.
             </li>
           </ul>

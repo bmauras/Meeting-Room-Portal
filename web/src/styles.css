@@ -1400,71 +1400,21 @@ input[aria-invalid='true'] {
 }
 
 /* ==========================================================================
-   Véhicules : sélecteur Salles | Véhicules et planning à la semaine
+   Véhicules : sélecteur Salles | Véhicules (le planning réutilise le calendrier des salles)
    ========================================================================== */
 .resource-switch {
   flex: none;
 }
-.vehicle-week {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.vehicle-row {
-  display: grid;
-  grid-template-columns: 220px repeat(5, minmax(0, 1fr));
-  gap: var(--space-2);
-  align-items: center;
-}
-.vehicle-label {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
-}
-/* Nom complet visible : modèle sur deux lignes au plus, immatriculation dessous. */
-.vehicle-name {
-  display: flex;
-  flex-direction: column;
-  max-width: 100%;
-  min-width: 0;
-}
-.vehicle-model {
-  font-weight: 650;
-  line-height: 1.25;
+/* Noms longs (véhicules) : deux lignes au plus dans l'en-tête du calendrier plutôt qu'une coupure. */
+.calendar-head .room-name {
+  white-space: normal;
   overflow-wrap: anywhere;
+  line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.vehicle-plate {
-  font-size: 0.8rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-.vehicle-day-label {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-align: center;
-}
-.vehicle-day-label.today {
-  color: var(--primary);
-}
-.vehicle-track {
-  height: 40px;
 }
 @media (max-width: 640px) {
-  /* Petits écrans : la grille garde sa largeur et défile horizontalement. */
-  .vehicle-week {
-    overflow-x: auto;
-  }
-  .vehicle-row {
-    grid-template-columns: 140px repeat(5, 72px);
-  }
   .topbar {
     flex-wrap: wrap;
   }

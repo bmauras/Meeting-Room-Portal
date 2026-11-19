@@ -21,6 +21,14 @@ interface Props {
   now: string | null;
   /** start = null : premier créneau libre de la salle. */
   onSelect: (roomEmail: string, start: string | null) => void;
+  /** Nom et ligne secondaire de l'en-tête d'une colonne (par défaut : capacité et visio de la salle). */
+  describe?: (room: Room) => { name: string; meta: string };
+  /** Libellé d'une plage occupée. */
+  busyLabel?: string;
+}
+
+function describeRoom(room: Room): { name: string; meta: string } {
+  return { name: room.name, meta: `${room.capacity ? `${room.capacity} pers.` : 'Capacité non renseignée'}${room.hasVideo ? ' · visio' : ''}` };
 }
 
 /**
@@ -28,7 +36,7 @@ interface Props {
  * aide visuelle (souris, tactile) ; au clavier et au lecteur d'écran, chaque salle a son bouton
  * « Réserver » et son statut textuel.
  */
-export function CalendarView({ rooms, busyByRoom, statusByRoom, mine, loading, rules, date, now, onSelect }: Props) {
+export function CalendarView({ rooms, busyByRoom, statusByRoom, mine, loading, rules, date, now, onSelect, describe = describeRoom, busyLabel = 'Occupée' }: Props) {
   const [hover, setHover] = useState<{ room: string; start: number } | null>(null);
   const dayStart = toMinutes(rules.dayStart);
   const dayEnd = toMinutes(rules.dayEnd);
@@ -55,15 +63,13 @@ export function CalendarView({ rooms, busyByRoom, statusByRoom, mine, loading, r
         <div className="calendar-corner" />
         {rooms.map((room) => {
           const status = statusByRoom.get(room.email);
+          const { name, meta } = describe(room);
           return (
             <div key={room.email} className="calendar-head">
               <span className="room-name" title={room.name}>
-                {room.name}
+                {name}
               </span>
-              <span className="room-meta">
-                {room.capacity ? `${room.capacity} pers.` : 'Capacité non renseignée'}
-                {room.hasVideo ? ' · visio' : ''}
-              </span>
+              {meta && <span className="room-meta">{meta}</span>}
               <div className="calendar-head-row">
                 {status ? <span className={`room-status status-${status.tone}`}>{status.label}</span> : <span className="skeleton skeleton-pill" />}
                 <button
@@ -125,7 +131,7 @@ export function CalendarView({ rooms, busyByRoom, statusByRoom, mine, loading, r
                 const own = mine.has(slotKey({ roomEmail: room.email, start: b.start, end: b.end }));
                 return (
                   <span key={i} className={own ? 'calendar-busy mine' : 'calendar-busy'} style={{ top, height: blockHeight }}>
-                    {blockHeight >= 20 && <strong>{own ? 'Votre réservation' : 'Occupée'}</strong>}
+                    {blockHeight >= 20 && <strong>{own ? 'Votre réservation' : busyLabel}</strong>}
                     {blockHeight >= 36 && (
                       <span>
                         {fromMinutes(clamp(s))} – {fromMinutes(clamp(e))}
