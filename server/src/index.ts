@@ -53,7 +53,7 @@ const rules: BookingRules = {
 };
 
 const graph = new GraphClient(credential, config.TIME_ZONE);
-const rooms = new RoomService(graph, config.ORGANIZER_UPN, config.TIME_ZONE, config.ROOM_DIRECTORY, config.EXCLUDED_ROOMS, config.ROOM_NAME_PREFIX, config.VEHICLE_EMAIL_PREFIX);
+const rooms = new RoomService(graph, config.ORGANIZER_UPN, config.TIME_ZONE, config.ROOM_DIRECTORY, config.EXCLUDED_ROOMS, config.ROOM_NAME_PREFIX, config.VEHICLE_EMAIL_PREFIX, config.VEHICLE_NAME_PREFIX);
 if (config.EXCLUDED_ROOMS.length) console.log(JSON.stringify({ type: 'rooms_excluded', patterns: config.EXCLUDED_ROOMS }));
 const directoryStore = new DirectoryStore(directoryTable);
 // Dernier annuaire transmis par le runbook (prioritaire sur celui relevé au déploiement).

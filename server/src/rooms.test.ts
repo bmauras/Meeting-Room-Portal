@@ -252,3 +252,17 @@ test('véhicules : aucun sans préfixe configuré', () => {
   rooms.setDirectory([{ email: 'vehicule.montpellier.clio@contoso.com', name: 'Clio', kind: 'vehicle' }], Date.now());
   assert.deepEqual(rooms.listVehicles(), []);
 });
+
+test('véhicules : préfixe retiré du nom affiché, tri sur le nom court', () => {
+  const rooms = new RoomService(placesGraph([]), 'org@contoso.com', 'Europe/Paris', [], [], '', 'vehicule.montpellier', 'Montpellier - ');
+  rooms.setDirectory(
+    [
+      { email: 'vehicule.montpellier.zoe@contoso.com', name: 'Montpellier - Zoé', kind: 'vehicle' },
+      { email: 'vehicule.montpellier.clio@contoso.com', name: 'montpellier – Clio', kind: 'vehicle' },
+      { email: 'vehicule.montpellier.van@contoso.com', name: 'Utilitaire', kind: 'vehicle' },
+    ],
+    Date.now(),
+  );
+  assert.deepEqual(rooms.listVehicles().map((v) => v.name), ['Clio', 'Utilitaire', 'Zoé']);
+  assert.equal(rooms.getVehicle('vehicule.montpellier.zoe@contoso.com')?.name, 'Zoé');
+});

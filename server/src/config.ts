@@ -85,6 +85,8 @@ const schema = z
     BOOKING_HORIZON_DAYS: z.coerce.number().int().positive().max(365).default(30),
     // Véhicules : durée maximale d'une réservation en jours (0 = sans limite) et délai de réservation
     // (par défaut celui des salles). À aligner sur MaximumDurationInMinutes / BookingWindowInDays des boîtes.
+    // Préfixe retiré du nom affiché des véhicules (« Montpellier - Clio » → « Clio »). Vide = noms complets.
+    VEHICLE_NAME_PREFIX: z.string().max(100).default(''),
     VEHICLE_MAX_DURATION_DAYS: z.coerce.number().int().min(0).max(365).default(0),
     VEHICLE_HORIZON_DAYS: z.coerce.number().int().positive().max(365).optional(),
     // Réservations créées par heure et par utilisateur (fenêtre fixe, échecs non comptés).

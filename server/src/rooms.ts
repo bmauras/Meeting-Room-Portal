@@ -165,6 +165,7 @@ export class RoomService {
   private directorySyncedAt: number | null = null;
   private readonly isExcluded: (email: string) => boolean;
   private readonly shortName: (name: string) => string;
+  private readonly shortVehicleName: (name: string) => string;
 
   constructor(
     private readonly graph: GraphClient,
@@ -175,9 +176,12 @@ export class RoomService {
     roomNamePrefix = '',
     /** Préfixe d'adresse des véhicules présentés (ex. « vehicule.montpellier ») ; vide = aucun véhicule. */
     private readonly vehiclePrefix = '',
+    /** Préfixe retiré du nom affiché des véhicules (ex. « Montpellier - »). */
+    vehicleNamePrefix = '',
   ) {
     this.isExcluded = roomExclusion(excludedRooms);
     this.shortName = roomNameShortener(roomNamePrefix);
+    this.shortVehicleName = roomNameShortener(vehicleNamePrefix);
   }
 
   /**
@@ -189,7 +193,7 @@ export class RoomService {
     if (!prefix) return [];
     return this.directory
       .filter((d) => isVehicle(d) && d.email.toLowerCase().startsWith(prefix) && !this.isExcluded(d.email))
-      .map((d) => directoryToRoom(d, undefined))
+      .map((d) => ({ ...directoryToRoom(d, undefined), name: this.shortVehicleName(d.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
   }
 
