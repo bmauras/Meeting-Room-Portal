@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/bookingform.tsx","./src/calendarview.tsx","./src/dialog.tsx","./src/emailchips.tsx","./src/mybookings.tsx","./src/portal.tsx","./src/timeline.tsx","./src/toasts.tsx","./src/vehicleform.tsx","./src/vehicleplanning.tsx","./src/api.ts","./src/main.tsx","./src/slots.ts","./src/status.ts","./src/time.ts","./vite.config.ts"],"version":"5.9.3"}

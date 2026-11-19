@@ -47,6 +47,15 @@ function weekLabel(monday: string): string {
     : `${fmt(monday, { day: 'numeric', month: 'short' })} – ${fmt(friday, { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 
+const PLATE = /^(.*?)[\s\-–]*\b([A-Z]{2}-\d{3}-[A-Z]{2})\s*$/i;
+
+/** « NIRO Electrique - BA - GY-524-CW » → modèle « NIRO Electrique - BA » et immatriculation « GY-524-CW ». */
+function splitPlate(name: string): { model: string; plate: string | null } {
+  const match = PLATE.exec(name);
+  const model = match?.[1]?.trim();
+  return match && model ? { model, plate: match[2]!.toUpperCase() } : { model: name, plate: null };
+}
+
 /**
  * Onglet Véhicules : une ligne par véhicule, une colonne par jour ouvré de la semaine. Une
  * réservation peut couvrir plusieurs jours : elle apparaît dans chaque jour qu'elle touche.
@@ -223,11 +232,13 @@ export function VehiclePlanning({ me, clock, bookings, onBooked }: Props) {
             {vehicles.map((vehicle) => {
               const busy = busyByVehicle?.get(vehicle.email);
               const unavailable = !loading && busy === null;
+              const { model, plate } = splitPlate(vehicle.name);
               return (
                 <div key={vehicle.email} className="vehicle-row">
                   <div className="vehicle-label">
-                    <span className="room-name" title={vehicle.name}>
-                      {vehicle.name}
+                    <span className="vehicle-name" title={vehicle.name}>
+                      <span className="vehicle-model">{model}</span>
+                      {plate && <span className="vehicle-plate">{plate}</span>}
                     </span>
                     <button
                       type="button"
