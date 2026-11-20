@@ -13,23 +13,43 @@ const STATUS: Record<BookingStatus, { label: string; className: string; hint?: s
 interface Props {
   bookings: Booking[] | null;
   today: string;
-  onCancelled: (booking: Booking) => void;
+  /** `occurrence` : une seule date d'une série a été annulée. */
+  onCancelled: (booking: Booking, occurrence?: string) => void;
   notify: (tone: 'success' | 'error', title: string, message?: string) => void;
 }
 
 export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
   const [confirming, setConfirming] = useState<Booking | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  // Série : une seule date (laquelle) ou toutes les dates à venir.
+  const [scope, setScope] = useState<'one' | 'all'>('one');
+  const [occurrence, setOccurrence] = useState('');
+
+  function askCancel(booking: Booking) {
+    setScope('one');
+    setOccurrence(booking.start);
+    setConfirming(booking);
+  }
+
+  /** Série avec plusieurs dates à venir : l'utilisateur choisit ce qu'il annule. */
+  const confirmingSeries = confirming?.series && confirming.series.occurrences.length > 1 ? confirming.series : null;
 
   async function cancel(booking: Booking) {
     setCancelling(true);
+    const single = confirmingSeries && scope === 'one' ? occurrence : undefined;
     try {
-      await api.cancelBooking(booking.id);
-      onCancelled(booking);
+      await api.cancelBooking(booking.id, single);
+      onCancelled(booking, single);
       notify(
         'success',
-        'Réservation annulée',
-        booking.kind === 'vehicle' ? `${booking.roomName} est de nouveau disponible.` : `${booking.roomName} est de nouveau disponible. Les participants sont prévenus.`,
+        single ? 'Date annulée' : booking.series ? 'Série annulée' : 'Réservation annulée',
+        single
+          ? `${booking.roomName} est libérée le ${relativeDay(single.slice(0, 10), today).toLowerCase()}. Les participants sont prévenus.`
+          : booking.series
+            ? `Toutes les dates à venir sont annulées. Les participants sont prévenus.`
+            : booking.kind === 'vehicle'
+              ? `${booking.roomName} est de nouveau disponible.`
+              : `${booking.roomName} est de nouveau disponible. Les participants sont prévenus.`,
       );
       setConfirming(null);
     } catch (err) {
@@ -91,6 +111,15 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
                         {b.roomName}
                         {b.attendees.length > 0 && ` · ${b.attendees.length} participant${b.attendees.length > 1 ? 's' : ''}`}
                       </p>
+                      {b.series && (
+                        <p className="series-line small">
+                          <RepeatIcon />
+                          <span>
+                            {b.series.label} · jusqu’au {b.series.until.split('-').reverse().join('/')} · {b.series.occurrences.length} date
+                            {b.series.occurrences.length > 1 ? 's' : ''} à venir
+                          </span>
+                        </p>
+                      )}
                       {status.hint && <p className="hint">{status.hint}</p>}
                       <div className="booking-actions">
                         {b.joinUrl && b.status !== 'declined' && (
@@ -98,7 +127,7 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
                             Rejoindre sur Teams
                           </a>
                         )}
-                        <button type="button" className="button button-ghost button-small danger" onClick={() => setConfirming(b)}>
+                        <button type="button" className="button button-ghost button-small danger" onClick={() => askCancel(b)}>
                           Annuler
                         </button>
                       </div>
@@ -114,13 +143,15 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
       <Dialog
         open={confirming !== null}
         size="small"
-        title="Annuler cette réservation ?"
+        title={confirming?.series ? 'Annuler cette réunion récurrente ?' : 'Annuler cette réservation ?'}
         description={
           confirming &&
           [
             confirming.subject,
             confirming.roomName,
-            confirming.end.slice(0, 10) === confirming.start.slice(0, 10)
+            confirming.series
+              ? `${confirming.series.label}, ${confirming.start.slice(11)}–${confirming.end.slice(11)}`
+              : confirming.end.slice(0, 10) === confirming.start.slice(0, 10)
               ? `${relativeDay(confirming.start.slice(0, 10), today)}, ${confirming.start.slice(11)}–${confirming.end.slice(11)}`
               : `${relativeDay(confirming.start.slice(0, 10), today)}, ${confirming.start.slice(11)} → ${relativeDay(confirming.end.slice(0, 10), today)}, ${confirming.end.slice(11)}`,
           ]
@@ -129,6 +160,28 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
         }
         onClose={() => !cancelling && setConfirming(null)}
       >
+        {confirmingSeries && (
+          <fieldset className="choice-group">
+            <legend className="field-label">Que voulez-vous annuler ?</legend>
+            <label className="choice">
+              <input type="radio" name="cancel-scope" checked={scope === 'one'} onChange={() => setScope('one')} />
+              <span>Une seule date</span>
+            </label>
+            {scope === 'one' && (
+              <select className="choice-select" aria-label="Date à annuler" value={occurrence} onChange={(e) => setOccurrence(e.target.value)}>
+                {confirmingSeries.occurrences.map((o) => (
+                  <option key={o.start} value={o.start}>
+                    {relativeDay(o.start.slice(0, 10), today)}, {o.start.slice(11)}–{o.end.slice(11)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <label className="choice">
+              <input type="radio" name="cancel-scope" checked={scope === 'all'} onChange={() => setScope('all')} />
+              <span>Toutes les dates à venir ({confirmingSeries.occurrences.length})</span>
+            </label>
+          </fieldset>
+        )}
         <p>
           {confirming?.kind === 'vehicle'
             ? 'Le véhicule sera libéré et vous recevrez une annulation par e-mail.'
@@ -140,10 +193,21 @@ export function MyBookings({ bookings, today, onCancelled, notify }: Props) {
           </button>
           <button type="button" className="button button-danger" onClick={() => confirming && cancel(confirming)} disabled={cancelling}>
             {cancelling && <span className="spinner" aria-hidden="true" />}
-            {cancelling ? 'Annulation…' : 'Annuler la réservation'}
+            {cancelling ? 'Annulation…' : confirmingSeries ? (scope === 'one' ? 'Annuler cette date' : 'Annuler la série') : confirming?.series ? 'Annuler la série' : 'Annuler la réservation'}
           </button>
         </div>
       </Dialog>
     </section>
+  );
+}
+
+function RepeatIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 2l4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="M7 22l-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+    </svg>
   );
 }

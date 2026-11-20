@@ -1402,7 +1402,22 @@ input[aria-invalid='true'] {
 /* ==========================================================================
    Véhicules : sélecteur Salles | Véhicules (le planning réutilise le calendrier des salles)
    ========================================================================== */
+/* Sélecteur Salles | Véhicules : plus grand que les autres sélecteurs, c'est le choix principal de la page. */
 .resource-switch {
+  flex: none;
+  padding: 4px;
+}
+.resource-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 42px;
+  padding: 0 var(--space-5);
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+.resource-switch button svg {
   flex: none;
 }
 /* Noms longs (véhicules) : deux lignes au plus dans l'en-tête du calendrier plutôt qu'une coupure. */
@@ -1425,4 +1440,50 @@ input[aria-invalid='true'] {
   .resource-switch button {
     flex: 1;
   }
+}
+
+/* ==========================================================================
+   Réservations récurrentes
+   ========================================================================== */
+.day-picker {
+  align-self: flex-start;
+}
+.day-picker button {
+  min-width: 40px;
+}
+.day-picker button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.series-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 2px 0 0;
+  color: var(--primary);
+}
+.series-line svg {
+  flex: none;
+}
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 0;
+}
+.choice-group legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.choice-select {
+  margin-left: 26px;
+  max-width: calc(100% - 26px);
 }

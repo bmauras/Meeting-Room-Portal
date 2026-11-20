@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Availability, type Booking, type Me, type Room } from './api';
+import { api, type Availability, type Booking, type BusySlot, type Me, type Room } from './api';
 import { BookingForm } from './BookingForm';
 import { CalendarView } from './CalendarView';
 import { Dialog } from './Dialog';
@@ -153,7 +153,7 @@ export function Portal({ me }: { me: Me }) {
 
   const busyByRoom = useMemo(() => new Map(availability?.rooms.map((r) => [r.email, r.busy]) ?? []), [availability]);
   const mine = useMemo(
-    () => new Set((bookings ?? []).filter((b) => b.status !== 'cancelled' && b.status !== 'declined').map(slotKey)),
+    () => new Set((bookings ?? []).filter((b) => b.status !== 'cancelled' && b.status !== 'declined').flatMap((b) => slotsOf(b).map((o) => slotKey({ roomEmail: b.roomEmail, ...o })))),
     [bookings],
   );
 
@@ -201,7 +201,9 @@ export function Portal({ me }: { me: Me }) {
         ? startDay === endDay
           ? `${booking.roomName} · ${relativeDay(startDay, today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. La réservation arrive par e-mail.`
           : `${booking.roomName} · du ${relativeDay(startDay, today).toLowerCase()}, ${booking.start.slice(11)} au ${relativeDay(endDay, today).toLowerCase()}, ${booking.end.slice(11)}. La réservation arrive par e-mail.`
-        : `${booking.roomName} · ${relativeDay(startDay, today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. L’invitation Teams arrive par e-mail.`,
+        : booking.series
+          ? `${booking.roomName} · ${booking.series.label.charAt(0).toLowerCase()}${booking.series.label.slice(1)}, ${booking.start.slice(11)}–${booking.end.slice(11)}, ${booking.series.occurrences.length} dates. L’invitation Teams arrive par e-mail.`
+          : `${booking.roomName} · ${relativeDay(startDay, today)}, ${booking.start.slice(11)}–${booking.end.slice(11)}. L’invitation Teams arrive par e-mail.`,
     );
     // Affichage immédiat, puis réconciliation avec le serveur.
     setBookings((prev) => [...(prev ?? []).filter((b) => b.id !== booking.id), booking].sort((a, b) => a.start.localeCompare(b.start)));
@@ -210,9 +212,18 @@ export function Portal({ me }: { me: Me }) {
     refreshBookings();
   }
 
-  function onCancelled(booking: Booking) {
-    setBookings((prev) => (prev ?? []).filter((b) => b.id !== booking.id));
-    setAvailability((prev) => updateSlot(prev, booking, 'remove'));
+  /** `occurrence` : une seule date d'une série a été annulée. */
+  function onCancelled(booking: Booking, occurrence?: string) {
+    if (occurrence && booking.series) {
+      const removed = booking.series.occurrences.find((o) => o.start === occurrence);
+      const remaining = booking.series.occurrences.filter((o) => o.start !== occurrence);
+      const next = remaining[0] ?? { start: booking.start, end: booking.end };
+      setBookings((prev) => (prev ?? []).map((b) => (b.id === booking.id ? { ...b, ...next, series: { ...booking.series!, occurrences: remaining } } : b)));
+      if (removed) setAvailability((prev) => updateSlot(prev, { ...booking, ...removed, series: undefined }, 'remove'));
+    } else {
+      setBookings((prev) => (prev ?? []).filter((b) => b.id !== booking.id));
+      setAvailability((prev) => updateSlot(prev, booking, 'remove'));
+    }
     refreshAvailability();
     refreshBookings();
   }
@@ -269,6 +280,7 @@ export function Portal({ me }: { me: Me }) {
                   }
                 }}
               >
+                {r === 'rooms' ? <RoomIcon /> : <CarIcon />}
                 {r === 'rooms' ? 'Salles' : 'Véhicules'}
               </button>
             ))}
@@ -503,14 +515,20 @@ function firstBookableDate(me: Me, today: string): string {
 }
 
 /** Ajoute ou retire localement le créneau d'une réservation, sans attendre le serveur. */
+/** Créneaux d'une réservation : toutes les dates à venir d'une série, sinon son seul créneau. */
+function slotsOf(booking: Booking): BusySlot[] {
+  return booking.series?.occurrences ?? [{ start: booking.start, end: booking.end }];
+}
+
 function updateSlot(availability: Availability | null, booking: Booking, action: 'add' | 'remove'): Availability | null {
-  if (!availability || availability.date !== booking.start.slice(0, 10)) return availability;
+  const slot = availability && slotsOf(booking).find((o) => o.start.slice(0, 10) === availability.date);
+  if (!availability || !slot) return availability;
   return {
     ...availability,
     rooms: availability.rooms.map((room) => {
       if (room.email !== booking.roomEmail.toLowerCase() || !room.busy) return room;
-      const others = room.busy.filter((b) => b.start !== booking.start || b.end !== booking.end);
-      return { ...room, busy: action === 'add' ? [...others, { start: booking.start, end: booking.end }] : others };
+      const others = room.busy.filter((b) => b.start !== slot.start || b.end !== slot.end);
+      return { ...room, busy: action === 'add' ? [...others, slot] : others };
     }),
   };
 }
@@ -520,4 +538,24 @@ function shiftDate(me: Me, today: string, date: string, direction: 1 | -1): stri
   let candidate = addDays(date, direction);
   while (!me.rules.allowWeekends && isWeekend(candidate)) candidate = addDays(candidate, direction);
   return candidate < today || candidate > me.maxDate ? null : candidate;
+}
+
+function RoomIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16" />
+      <path d="M14 12h.01" />
+    </svg>
+  );
+}
+
+function CarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 17H3v-5l2-5h14l2 5v5h-2" />
+      <path d="M3 12h18M9 17h6" />
+      <circle cx="7" cy="17" r="2" />
+      <circle cx="17" cy="17" r="2" />
+    </svg>
+  );
 }

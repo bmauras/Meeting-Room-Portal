@@ -123,7 +123,9 @@ export function apiRouter(deps: { config: Config; sessions: Sessions; rooms: Roo
   router.delete(
     '/bookings/:id',
     wrap(async (req, res) => {
-      await bookings.cancel(userOf(res), String(req.params.id), clientIp(req));
+      // Série : ?occurrence=YYYY-MM-DDTHH:mm n'annule que cette date.
+      const occurrence = typeof req.query.occurrence === 'string' ? req.query.occurrence.slice(0, 16) : undefined;
+      await bookings.cancel(userOf(res), String(req.params.id), clientIp(req), occurrence);
       res.status(204).end();
     }),
   );

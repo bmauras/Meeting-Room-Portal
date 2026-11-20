@@ -17,6 +17,13 @@ export interface BookingRecord {
   status: 'active' | 'cancelled';
   createdAt: string;
   cancelledAt?: string;
+  /**
+   * Série récurrente (JSON de Recurrence) : start = début de la première date, end = fin de la
+   * dernière, pour que la réservation reste « à venir » jusqu'à sa dernière date.
+   */
+  recurrence?: string;
+  /** Série : dates restantes, JSON de [début, fin][] (les dates annulées en sont retirées). */
+  occurrences?: string;
 }
 
 export class BookingStore {
@@ -43,6 +50,10 @@ export class BookingStore {
     });
     for await (const entity of iterator) items.push(entity);
     return items.sort((a, b) => a.start.localeCompare(b.start));
+  }
+
+  async update(oid: string, id: string, fields: Partial<Pick<BookingRecord, 'end' | 'occurrences'>>): Promise<void> {
+    await this.table.updateEntity({ partitionKey: oid, rowKey: id, ...fields }, 'Merge');
   }
 
   async markCancelled(oid: string, id: string): Promise<void> {

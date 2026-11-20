@@ -1,3 +1,5 @@
+import type { Recurrence } from './recurrence';
+
 export interface Rules {
   timeZone: string;
   dayStart: string;
@@ -67,6 +69,8 @@ export interface Booking {
   attendees: string[];
   status: BookingStatus;
   joinUrl: string | null;
+  /** Série récurrente : start / end = prochaine date ; `occurrences` = dates à venir. */
+  series?: { label: string; until: string; occurrences: BusySlot[] };
 }
 
 export interface NewBooking {
@@ -76,6 +80,8 @@ export interface NewBooking {
   end: string;
   subject: string;
   attendees: string[];
+  /** Salles uniquement. */
+  recurrence?: Recurrence;
 }
 
 export class ApiError extends Error {
@@ -114,6 +120,8 @@ export const api = {
   vehicleAvailability: (from: string) => call<VehicleAvailability>('GET', `/api/vehicle-availability?from=${encodeURIComponent(from)}`),
   bookings: () => call<Booking[]>('GET', '/api/bookings'),
   createBooking: (booking: NewBooking) => call<Booking>('POST', '/api/bookings', booking),
-  cancelBooking: (id: string) => call<void>('DELETE', `/api/bookings/${encodeURIComponent(id)}`),
+  /** Série : `occurrence` (début d'une date) n'annule que cette date ; sans elle, toute la série. */
+  cancelBooking: (id: string, occurrence?: string) =>
+    call<void>('DELETE', `/api/bookings/${encodeURIComponent(id)}${occurrence ? `?occurrence=${encodeURIComponent(occurrence)}` : ''}`),
   logout: () => call<{ logoutUrl: string }>('POST', '/auth/logout'),
 };
